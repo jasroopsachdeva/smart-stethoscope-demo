@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Smart Stethoscope demo</title>
   <meta name="description" content="Research demo: flags a possible abnormality in heart sounds for a clinician to review.">
+  <meta name="robots" content="noindex">
   <meta name="theme-color" content="#0f626e">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -14,9 +15,10 @@
   <script type="module" src="src/app.js"></script>
 </head>
 <body>
+  <div class="banner" role="note">Research demo, not a medical device. Don't use it for health decisions.</div>
   <header>
     <h1>Smart Stethoscope</h1>
-    <p class="sub">Research demo, not a medical device. It flags a possible abnormality for a clinician to review.</p>
+    <p class="sub">Flags a possible abnormality for a clinician to review.</p>
   </header>
 
   <main>
@@ -41,8 +43,9 @@
   <footer>
     <p>Everything runs on this phone; nothing is uploaded. Saved files go to your Downloads folder.</p>
     <p>Threshold <span id="thr"></span> is interim: it was set on CirCor data, and each stethoscope needs its own.</p>
-    <p>Sample recordings: <a href="https://physionet.org/content/circor-heart-sound/1.0.3/">CirCor DigiScope Phonocardiogram Dataset v1.0.3</a>
-      (Oliveira et al., IEEE JBHI 2022) on PhysioNet, used under the Open Data Commons Attribution License v1.0.</p>
+    <p>Credit: the sample recordings come from the <a href="https://physionet.org/content/circor-heart-sound/1.0.3/">CirCor DigiScope
+      Phonocardiogram Dataset v1.0.3</a> (Oliveira et al., IEEE JBHI 2022) on PhysioNet, used under the Open Data Commons
+      Attribution License v1.0.</p>
   </footer>
 
   <template id="site-template">
