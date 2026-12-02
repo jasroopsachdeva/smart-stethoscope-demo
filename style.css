@@ -1,0 +1,36 @@
+:root {
+  --bg: #f4f7f7; --card: #ffffff; --ink: #14201f; --muted: #5a6b6a; --line: #d6e0df;
+  --brand: #0f626e; --brand-ink: #ffffff; --flag: #9a3412; --flag-bg: #fff1e8; --ok: #166534; --ok-bg: #ecfdf3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1515; --card: #172221; --ink: #e6efee; --muted: #9db0ae; --line: #2b3b3a;
+    --brand: #4fb3bf; --brand-ink: #062226; --flag: #fdba8c; --flag-bg: #3b1d0c; --ok: #86efac; --ok-bg: #0f2f1d;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header, main, footer { max-width: 640px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 20px; }
+h1 { margin: 0; font-size: 1.5rem; }
+h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.sub, footer, .timing, .detail, .status { color: var(--muted); font-size: 0.9rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+button, .button, select {
+  font: inherit; min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--brand);
+  background: var(--brand); color: var(--brand-ink); cursor: pointer;
+}
+select { background: var(--card); color: var(--ink); border-color: var(--line); max-width: 100%; }
+button:disabled { opacity: 0.45; cursor: default; }
+.saves { display: flex; gap: 8px; margin-top: 8px; }
+.saves button, #save-json { background: transparent; color: var(--brand); }
+.state { margin: 10px 0 0; }
+.state.rerecord { color: var(--flag); font-weight: 600; }
+.timing { margin: 4px 0 0; }
+.verdict { font-size: 1.2rem; font-weight: 700; padding: 10px 12px; border-radius: 10px; margin: 0 0 8px; }
+.verdict.flag { background: var(--flag-bg); color: var(--flag); }
+.verdict.clear { background: var(--ok-bg); color: var(--ok); }
+footer { padding-bottom: 32px; }
+footer a { color: var(--brand); }

@@ -1,0 +1,21 @@
+{
+  "rule": "re-record if mean over 5 s windows (2.5 s hop, 2 kHz) of sigmoid((features - offset) . weights + bias) >= threshold",
+  "features": [
+    "log10 power ratio, >400 Hz / 25-400 Hz",
+    "envelope periodicity: max autocorrelation at 0.3-2 s lag",
+    "log10 kurtosis, 25-400 Hz"
+  ],
+  "weights": [
+    0.9419723658190678,
+    -3.9072700548636408,
+    -2.9034374758239063
+  ],
+  "bias": -0.8795435631662464,
+  "threshold": 0.6103717050599691,
+  "offset": [
+    -0.8467305294424663,
+    0.35604628495696394,
+    1.4710696860993455
+  ],
+  "offset_note": "per device: median clip-mean features of >= 50 of its own clips; this one is CirCor's"
+}
