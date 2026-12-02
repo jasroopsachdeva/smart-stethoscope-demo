@@ -2,7 +2,7 @@
 // Wording follows CLAUDE.md: it flags a possible abnormality for a clinician to review. Nothing is uploaded.
 import { decide, encodeWav, scoreClip } from "./pipeline.js";
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const SITES = [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]];
 const SAMPLES = [
@@ -101,7 +101,7 @@ function render(id) {
 }
 
 function update() {
-  const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P.threshold), v = $("#verdict");
+  const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P), v = $("#verdict");
   $("#save-json").disabled = !all.length;
   v.className = "verdict";
   $("#detail").textContent = "";
@@ -111,13 +111,12 @@ function update() {
   }
   v.classList.add(d.flagged ? "flag" : "clear");
   v.textContent = d.flagged ? "Possible abnormality: have a clinician review" : "No abnormality flagged";
-  const top = all.filter((c) => !c.rerecord).reduce((a, b) => (b.clipScore > a.clipScore ? b : a));
-  $("#detail").textContent = `Highest clip score ${d.score.toFixed(3)} (${siteName(top.site)}) vs threshold ` +
+  $("#detail").textContent = `Patient score ${d.score.toFixed(3)} (sites combined) vs threshold ` +
     `${P.threshold.toFixed(3)}; ${d.kept} of ${all.length} recordings used.`;
 }
 
 function saveResults() {
-  const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P.threshold);
+  const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P);
   const out = {
     app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), model: "murmur.onnx (mean of 3 networks)",
     threshold: P.threshold, threshold_note: "interim: set on CirCor data; each stethoscope needs its own",

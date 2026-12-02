@@ -255,10 +255,20 @@ export async function scoreClip(ort, session, wavBuffer, P, G, offset = G.offset
   };
 }
 
-/** Patient decision: max clip score over the kept clips vs the threshold. */
-export function decide(clips, threshold) {
+/** Learned fusion of per-site clip scores ({AV: 0.8, ...}): a missing site gets the mean of the others. */
+export function fuse(siteScores, f) {
+  const v = Object.values(siteScores), mean = v.reduce((a, b) => a + b, 0) / v.length;
+  const x = [...f.sites.map((s) => siteScores[s] ?? mean), Math.max(...v), mean];
+  return 1 / (1 + Math.exp(-(x.reduce((s, xi, i) => s + xi * f.weights[i], 0) + f.bias)));
+}
+
+/** Patient decision from the kept clips ({site, clipScore, rerecord}): fused per-site scores (max over sites if
+ * P has no fusion) vs P.threshold. */
+export function decide(clips, P) {
   const kept = clips.filter((c) => c && !c.rerecord);
   if (!kept.length) return null;
-  const score = Math.max(...kept.map((c) => c.clipScore));
-  return { score, flagged: score >= threshold, kept: kept.length };
+  const sites = {};
+  for (const c of kept) sites[c.site] = Math.max(sites[c.site] ?? 0, c.clipScore);
+  const score = P.fusion ? fuse(sites, P.fusion) : Math.max(...Object.values(sites));
+  return { score, flagged: score >= P.threshold, kept: kept.length };
 }
