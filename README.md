@@ -7,7 +7,7 @@ A static PWA for Chrome on Android. Research demo, not a medical device: it **fl
 ## Flow
 - Up to 4 chest sites, one clip each. A clip can come from a WAV file, one of the 3 bundled CirCor samples, or the stethoscope over Bluetooth (20 s, `docs/BLE.md`).
 - Each clip goes through the quality gate. If the gate rejects it, the app asks for a re-record; otherwise the clip is scored.
-- The patient score is the max over the kept clips, compared with the interim threshold 0.460.
+- The patient score is a learned fusion of the kept clips' site scores (weights in `model/preprocess.json`), compared with the interim threshold 0.131.
 - The app shows ms per clip and saves the WAV and a results JSON to Downloads. Nothing is uploaded.
 
 ## Pipeline
