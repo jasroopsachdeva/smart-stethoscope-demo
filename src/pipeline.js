@@ -263,12 +263,13 @@ export function fuse(siteScores, f) {
 }
 
 /** Patient decision from the kept clips ({site, clipScore, rerecord}): fused per-site scores (max over sites if
- * P has no fusion) vs P.threshold. */
+ * P has no fusion) vs the threshold for that many kept sites (fewer sites need a lower one to keep Se >= 0.90). */
 export function decide(clips, P) {
   const kept = clips.filter((c) => c && !c.rerecord);
   if (!kept.length) return null;
   const sites = {};
   for (const c of kept) sites[c.site] = Math.max(sites[c.site] ?? 0, c.clipScore);
+  const n = Object.keys(sites).length, threshold = P.fusion?.thresholds?.[n] ?? P.threshold;
   const score = P.fusion ? fuse(sites, P.fusion) : Math.max(...Object.values(sites));
-  return { score, flagged: score >= P.threshold, kept: kept.length };
+  return { score, threshold, flagged: score >= threshold, kept: kept.length, sites: n };
 }

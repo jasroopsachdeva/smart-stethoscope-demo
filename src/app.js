@@ -2,7 +2,7 @@
 // Wording follows CLAUDE.md: it flags a possible abnormality for a clinician to review. Nothing is uploaded.
 import { decide, encodeWav, scoreClip } from "./pipeline.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const SITES = [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]];
 const SAMPLES = [
@@ -112,14 +112,16 @@ function update() {
   v.classList.add(d.flagged ? "flag" : "clear");
   v.textContent = d.flagged ? "Possible abnormality: have a clinician review" : "No abnormality flagged";
   $("#detail").textContent = `Patient score ${d.score.toFixed(3)} (sites combined) vs threshold ` +
-    `${P.threshold.toFixed(3)}; ${d.kept} of ${all.length} recordings used.`;
+    `${d.threshold.toFixed(3)} for ${d.sites} usable site${d.sites > 1 ? "s" : ""}; ${d.kept} of ${all.length} recordings used.` +
+    (d.sites < 3 ? " With fewer than 3 usable sites the result is less specific: re-record the rejected sites if you can." : "");
 }
 
 function saveResults() {
   const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P);
   const out = {
     app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), model: "murmur.onnx (mean of 3 networks)",
-    threshold: P.threshold, threshold_note: "interim: set on CirCor data; each stethoscope needs its own",
+    threshold: d ? d.threshold : P.threshold, usable_sites: d ? d.sites : 0,
+    threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
     result: d ? (d.flagged ? "Possible abnormality: have a clinician review" : "No abnormality flagged") : "no usable recording",
     patient_score: d ? d.score : null, sites: all.map(({ wav, ...rest }) => rest),
   };
