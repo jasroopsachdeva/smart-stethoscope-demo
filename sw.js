@@ -1,6 +1,6 @@
 // Offline support. App files: network first, cached copy when offline (so a redeploy shows up at once).
 // onnxruntime-web from the CDN: versioned and immutable, so cache first.
-const CACHE = "steth-0.8.0";
+const CACHE = "steth-0.9.0";
 const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const FILES = ["./", "index.html", "style.css", "manifest.webmanifest", "src/app.js", "src/pipeline.js",
   "model/murmur.onnx", "model/preprocess.json", "model/gate.json", "model/lung.onnx", "model/lung.json",
