@@ -238,19 +238,20 @@ export function gate(q, G, offset = G.offset) {
 }
 
 /** One clip through the whole pipeline. `ort` is onnxruntime-web, `session` the murmur.onnx session. */
-export async function scoreClip(ort, session, wavBuffer, P, G, offset = G.offset) {
+export async function scoreClip(ort, session, wavBuffer, P, G, offset = G.offset, seg = null) {
   const t0 = performance.now();
   const { sr, x: raw } = decodeWav(wavBuffer);
   const x = resample(raw, sr, P.sample_rate);
   const q = gateFeatures(x, P), g = gate(q, G, offset);
   const L = logmel(prep(x, P), P);
   const t1 = performance.now();
-  const out = await session.run({ logmel: new ort.Tensor("float32", L.data, [L.n, 1, P.n_mels, P.frames]) });
-  const probs = Array.from(out.prob.data);
+  const input = new ort.Tensor("float32", L.data, [L.n, 1, P.n_mels, P.frames]);
+  const probs = Array.from((await session.run({ logmel: input })).prob.data);
+  const bpm = seg ? heartRate((await seg.run({ logmel: input })).p_s1.data, L.n, P) : null; // seg: segmenter.onnx
   const t2 = performance.now();
   return {
     sr, seconds: raw.length / sr, windows: L.n, gateFeatures: q, gateScore: g.score, rerecord: g.rerecord,
-    probs, clipScore: probs.reduce((a, b) => a + b, 0) / probs.length,
+    probs, clipScore: probs.reduce((a, b) => a + b, 0) / probs.length, bpm,
     ms: { features: t1 - t0, model: t2 - t1 }, logmel: L, x,
   };
 }
@@ -265,7 +266,36 @@ export function decide(clips, P) {
   const n = Object.keys(sites).length, threshold = P.thresholds?.[n] ?? P.threshold;
   const score = Math.max(...Object.values(sites));
   const site = Object.keys(sites).find((s) => sites[s] === score); // highest-scoring ("clearest") usable site
-  return { score, threshold, flagged: score >= threshold, kept: kept.length, sites: n, site };
+  return { score, threshold, flagged: score >= threshold, kept: kept.length, sites: n, site,
+    bpm: median(kept.map((c) => c.bpm).filter(Number.isFinite)) };
+}
+
+const median = (v) => {
+  const s = [...v].sort((a, b) => a - b), m = s.length >> 1;
+  return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/** Heart rate (bpm) from the segmenter's P(S1) frames (n windows x frames, flat), as ai/steth/hr.py: per window the
+ * autocorrelation (mean removed, biased: lag products summed over T, over the lag-0 value) at lags of 0.24-2 s, averaged over windows; the peak lag,
+ * refined by a parabola through it and its neighbours, gives 60 / lag. */
+export function heartRate(p, n, P) {
+  const T = p.length / n, lo = Math.round((0.24 * P.sample_rate) / P.frame_hop), hi = Math.round((2 * P.sample_rate) / P.frame_hop);
+  const r = new Float64Array(hi - lo + 1);
+  for (let w = 0; w < n; w++) {
+    const e = Float64Array.from(p.subarray(w * T, (w + 1) * T)), m = e.reduce((a, v) => a + v, 0) / T;
+    for (let i = 0; i < T; i++) e[i] -= m;
+    const e0 = e.reduce((a, v) => a + v * v, 0) / T + 1e-12;
+    for (let k = lo; k <= hi; k++) {
+      let s = 0;
+      for (let i = 0; i + k < T; i++) s += e[i] * e[i + k];
+      r[k - lo] += s / T / e0 / n;
+    }
+  }
+  let i = 0;
+  for (let j = 1; j < r.length; j++) if (r[j] > r[i]) i = j;
+  let k = lo + i;
+  if (i > 0 && i < r.length - 1) k += (0.5 * (r[i - 1] - r[i + 1])) / (r[i - 1] - 2 * r[i] + r[i + 1]);
+  return (60 * P.sample_rate) / P.frame_hop / k;
 }
 
 /** Result text for a decide() result by user role (CLAUDE.md wording rule): "doctor" (default) or "health_worker".
@@ -317,10 +347,9 @@ export async function scoreLung(ort, session, wavBuffer, P) {
 export function decideLung(clips, P) {
   const kept = clips.filter((c) => c && !c.rerecord);
   if (!kept.length) return null;
-  const r = kept.map((c) => c.rate).sort((a, b) => a - b), m = r.length >> 1;
   const top = kept.reduce((a, c) => (c.wheeze > a.wheeze ? c : a)); // highest-scoring ("clearest") clip
   const t = P.thresholds.wheeze;
-  return { kept: kept.length, rate: r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2,
+  return { kept: kept.length, rate: median(kept.map((c) => c.rate)),
     wheeze: { score: top.wheeze, threshold: t, flagged: top.wheeze >= t, site: top.site } };
 }
 
@@ -329,4 +358,41 @@ export function lungVerdict(d, role, names) {
   const w = d.wheeze;
   if (role === "health_worker") return w.flagged ? "Possible wheeze: refer to a doctor" : "No wheeze detected. This doesn't rule out lung disease.";
   return w.flagged ? `Possible wheeze detected, clearest at the ${names[w.site].toLowerCase()} site (${w.site})` : "No wheeze detected";
+}
+
+// ECG mode, Experimental (ai/steth/ecg.py; constants in model/ecg.json): one lead resampled to P.sample_rate (300 Hz),
+// the same band-pass + unit RMS front end (0.5-40 Hz here), 15 s windows every 7.5 s, softmax per window over
+// P.classes (N sinus rhythm, A atrial fibrillation, O other rhythm, ~ too noisy), mean over windows.
+
+/** One ECG recording: window class probabilities (flat) and their mean p. `session` is the ecg.onnx session. */
+export async function scoreEcg(ort, session, wavBuffer, P) {
+  const t0 = performance.now();
+  const { sr, x: raw } = decodeWav(wavBuffer);
+  const x = prep(resample(raw, sr, P.sample_rate), P), w = windows(x, P.window, P.hop), K = P.classes.length;
+  const data = new Float32Array(w.length * P.window);
+  w.forEach((s, i) => data.set(s, i * P.window));
+  const t1 = performance.now();
+  const probs = Array.from((await session.run({ ecg: new ort.Tensor("float32", data, [w.length, 1, P.window]) })).prob.data);
+  const p = P.classes.map((_, k) => w.reduce((a, _w, i) => a + probs[i * K + k], 0) / w.length);
+  return { sr, seconds: raw.length / sr, windows: w.length, probs, p, ms: { features: t1 - t0, model: performance.now() - t1 }, x };
+}
+
+/** ECG decision for one recording ({p}): AF if P(A) >= the AF threshold (<= 0.25, so it covers an AF argmax), else
+ * the most likely class. */
+export function decideEcg(c, P) {
+  if (!c || c.rerecord) return null;
+  const p = Object.fromEntries(P.classes.map((k, i) => [k, c.p[i]]));
+  const top = P.classes.reduce((a, k) => (p[k] > p[a] ? k : a)), flagged = p.A >= P.thresholds.af;
+  return { p, top, threshold: P.thresholds.af, flagged, finding: flagged ? "af" : { N: "none", O: "other", "~": "noisy" }[top] };
+}
+
+/** ECG result text by user role (CLAUDE.md wording rule; class N is "sinus rhythm" or "no AF"). */
+export function ecgVerdict(d, role) {
+  const hw = role === "health_worker";
+  return {
+    af: hw ? "Possible AF: refer to a doctor" : "Possible atrial fibrillation (AF) detected",
+    other: hw ? "Possible other rhythm problem: refer to a doctor" : "Possible other rhythm (not AF) detected",
+    noisy: "Too noisy to read: record again",
+    none: hw ? "No AF detected. This doesn't rule out heart disease." : "No AF detected",
+  }[d.finding];
 }

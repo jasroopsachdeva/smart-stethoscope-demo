@@ -1,0 +1,50 @@
+{
+  "rule": "resample to sample_rate; band-pass (zero-phase), unit RMS over the record; windows of `window` samples every `hop` (zero-pad to one); softmax per window, mean over windows; AF if P(A) >= thresholds.af, else the most likely class",
+  "sample_rate": 300,
+  "bandpass_sos": [
+    [
+      0.012121844325570758,
+      0.024243688651141515,
+      0.012121844325570758,
+      1.0,
+      -0.812318281836406,
+      0.19421398887402397
+    ],
+    [
+      1.0,
+      2.0,
+      1.0,
+      1.0,
+      -1.0499649802548534,
+      0.564870794560166
+    ],
+    [
+      1.0,
+      -2.0,
+      1.0,
+      1.0,
+      -1.980403853267054,
+      0.9805169549296242
+    ],
+    [
+      1.0,
+      -2.0,
+      1.0,
+      1.0,
+      -1.9920410037991123,
+      0.9921509621795904
+    ]
+  ],
+  "window": 4500,
+  "hop": 2250,
+  "classes": [
+    "N",
+    "A",
+    "O",
+    "~"
+  ],
+  "thresholds": {
+    "af": 0.1592685729265213
+  },
+  "threshold_note": "interim: val Se >= 0.90 on PhysioNet/CinC 2017 (AliveCor); the AD8232 add-on needs its own"
+}

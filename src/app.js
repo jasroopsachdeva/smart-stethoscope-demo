@@ -1,14 +1,16 @@
 // Demo app. Heart mode: up to 4 chest sites -> quality gate -> murmur model -> max over the kept sites -> interim
 // threshold. Lung mode (Experimental): up to 4 sites -> lung model -> possible wheeze (highest site) and breathing rate;
-// crackles are hidden until the model detects them reliably.
+// crackles are hidden until the model detects them reliably. ECG mode (Experimental): one lead -> ECG model ->
+// possible atrial fibrillation (AF), other rhythm or too noisy; WAV files and samples only (no Bluetooth ECG yet).
 // Wording follows CLAUDE.md: it flags possible findings for a clinician to review. Nothing is uploaded.
-import { decide, decideLung, encodeWav, lungVerdict, scoreClip, scoreLung, verdict } from "./pipeline.js";
+import { decide, decideEcg, decideLung, ecgVerdict, encodeWav, lungVerdict, scoreClip, scoreEcg, scoreLung, verdict } from "./pipeline.js";
 
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
-const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth recording, model files (P, session once loaded)
+const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth recording (0: none), model files (P, session once loaded)
   heart: {
     sub: "Flags possible heart murmurs. Not a diagnosis.", record: 20, spec: "model/preprocess.json", onnx: "model/murmur.onnx",
+    segOnnx: "model/segmenter.onnx", // S1/S2 segmenter: heart rate
     sites: [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]],
     samples: [
       ["samples/85036_AV.wav", "CirCor child 85036, aortic (murmur present)"],
@@ -22,6 +24,14 @@ const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth rec
     samples: [
       ["samples/lung_wheeze.wav", "HF_Lung_V1 test clip (wheeze labelled)"],
       ["samples/lung_clear.wav", "HF_Lung_V1 test clip (no wheeze labelled)"],
+    ],
+  },
+  ecg: {
+    sub: "Experimental. Flags possible atrial fibrillation. Not a diagnosis.", record: 0, spec: "model/ecg.json", onnx: "model/ecg.onnx",
+    sites: [["ECG", "Recording"]], labels: { N: "sinus rhythm", A: "AF", O: "other rhythm", "~": "too noisy" },
+    samples: [
+      ["samples/ecg_af.wav", "PhysioNet/CinC 2017 record A01303 (AF labelled)"],
+      ["samples/ecg_sinus.wav", "PhysioNet/CinC 2017 record A02670 (sinus rhythm labelled)"],
     ],
   },
 };
@@ -54,6 +64,7 @@ function buildSites() {
     el.id = `site-${id}`;
     $("h2", el).textContent = `${name} (${id})`;
     $(".record", el).textContent = `Record ${M.record} s`;
+    $(".record", el).hidden = !M.record;
     const sel = $(".sample", el);
     for (const [file, label] of M.samples) sel.add(new Option(label, file));
     sel.onchange = async () => {
@@ -82,17 +93,20 @@ async function load(id, wav, name, source, dropped = 0) {
   let c;
   try {
     const lost = dropped > MAX_LOST;
-    if (m === MODES.lung) {
+    if (m === MODES.ecg) {
+      const r = await scoreEcg(ort, m.session, wav, m.P);
+      c = { seconds: r.seconds, sample_rate: r.sr, windows: r.windows, ms: r.ms, rerecord: lost, p: r.p };
+    } else if (m === MODES.lung) {
       const r = await scoreLung(ort, m.session, wav, m.P);
       c = { seconds: r.seconds, sample_rate: r.sr, windows: r.windows, ms: r.ms, rerecord: lost, wheeze: r.wheeze,
             rate: r.rate }; // rate: breaths per minute
     } else {
       const offset = source === "device" ? DEVICE_OFFSET : G.offset, calibrated = offset !== null;
-      const r = await scoreClip(ort, m.session, wav, m.P, G, offset ?? G.offset);
+      const r = await scoreClip(ort, m.session, wav, m.P, G, offset ?? G.offset, m.seg);
       c = {
         seconds: r.seconds, sample_rate: r.sr, windows: r.windows, ms: r.ms,
         gate: { score: r.gateScore, threshold: G.threshold, calibrated, rerecord: calibrated && r.rerecord },
-        rerecord: (calibrated && r.rerecord) || lost, clipScore: r.clipScore, windowProbs: r.probs,
+        rerecord: (calibrated && r.rerecord) || lost, clipScore: r.clipScore, windowProbs: r.probs, bpm: r.bpm,
       };
     }
   } catch (err) {
@@ -119,11 +133,15 @@ function render(id) {
     st.textContent = c.bluetooth_lost > MAX_LOST
       ? `Re-record: Bluetooth lost ${(100 * c.bluetooth_lost).toFixed(1)}% of the audio.`
       : `Re-record: the recording is too noisy (quality score ${c.gate.score.toFixed(2)}).`;
+  } else if (M === MODES.ecg) {
+    st.textContent = M.P.classes.map((k, i) => `${M.labels[k]} ${c.p[i].toFixed(3)}`).join(", ") +
+      `; ${c.seconds.toFixed(1)} s, ${c.name}.`;
   } else if (M === MODES.lung) {
     st.textContent = `Wheeze score ${c.wheeze.toFixed(3)}, about ${Math.round(c.rate)} breaths/min; ` +
       `${c.seconds.toFixed(1)} s, ${c.name}. No quality check in Lung mode yet.`;
   } else {
-    st.textContent = `Clip score ${c.clipScore.toFixed(3)}, ${c.seconds.toFixed(1)} s, ${c.name}` +
+    st.textContent = `Clip score ${c.clipScore.toFixed(3)}, ` + (c.bpm ? `heart rate about ${Math.round(c.bpm)} bpm, ` : "") +
+      `${c.seconds.toFixed(1)} s, ${c.name}` +
       (c.gate.calibrated ? "" : ". Quality check not calibrated for this stethoscope yet.");
   }
   tm.textContent = `Processed in ${Math.round(c.ms.features + c.ms.model)} ms on this device ` +
@@ -132,13 +150,21 @@ function render(id) {
 }
 
 function update() {
-  const all = M.sites.map(([id]) => clips[id]).filter(Boolean), v = $("#verdict"), lung = M === MODES.lung;
-  const d = lung ? decideLung(all, M.P) : decide(all, M.P);
+  const all = M.sites.map(([id]) => clips[id]).filter(Boolean), v = $("#verdict"), lung = M === MODES.lung, ecg = M === MODES.ecg;
+  const d = ecg ? decideEcg(all[0], M.P) : lung ? decideLung(all, M.P) : decide(all, M.P);
   $("#save-json").disabled = !all.length;
   v.className = "verdict";
   $("#detail").textContent = "";
   if (!d) {
-    v.textContent = all.length ? "No usable recording yet: re-record the marked sites." : "Add a recording for at least one site.";
+    v.textContent = all.length ? "No usable recording yet: re-record the marked sites."
+      : ecg ? "Add an ECG recording." : "Add a recording for at least one site.";
+    return;
+  }
+  if (ecg) {
+    v.classList.add(d.finding === "none" ? "clear" : "flag");
+    v.textContent = ecgVerdict(d, $("#role").value);
+    $("#detail").textContent = `AF score ${d.p.A.toFixed(3)} vs threshold ${d.threshold.toFixed(3)} (per recording); ` +
+      `most likely: ${M.labels[d.top]} (${d.p[d.top].toFixed(3)}).`;
     return;
   }
   if (lung) {
@@ -151,7 +177,8 @@ function update() {
   }
   v.classList.add(d.flagged ? "flag" : "clear");
   v.textContent = verdict(d, $("#role").value, names());
-  $("#detail").textContent = `Patient score ${d.score.toFixed(3)} (max over sites) vs threshold ` +
+  $("#detail").textContent = (d.bpm ? `Heart rate about ${Math.round(d.bpm)} bpm (median). ` : "") +
+    `Patient score ${d.score.toFixed(3)} (max over sites) vs threshold ` +
     `${d.threshold.toFixed(3)} for ${d.sites} usable site${d.sites > 1 ? "s" : ""}; ${d.kept} of ${all.length} recordings used.` +
     (d.sites < 3 ? " With fewer than 3 usable sites the result is less specific: re-record the rejected sites if you can." : "");
 }
@@ -160,7 +187,14 @@ function saveResults() {
   const all = M.sites.map(([id]) => clips[id]).filter(Boolean), role = $("#role").value, sites = all.map(({ wav, ...rest }) => rest);
   const head = { app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), mode, role };
   let out;
-  if (M === MODES.lung) {
+  if (M === MODES.ecg) {
+    const d = decideEcg(all[0], M.P);
+    out = {
+      ...head, model: "ecg.onnx (one network; Experimental)", threshold: M.P.thresholds.af,
+      threshold_note: "interim: set on PhysioNet/CinC 2017 (AliveCor) recordings; the ECG add-on needs its own",
+      result: d ? ecgVerdict(d, role) : "no usable recording", probabilities: d ? d.p : null, sites,
+    };
+  } else if (M === MODES.lung) {
     const d = decideLung(all, M.P);
     out = {
       ...head, model: "lung.onnx (one network; Experimental: wheeze and breathing rate only)",
@@ -174,7 +208,7 @@ function saveResults() {
       ...head, model: "murmur.onnx (mean of 3 networks)", threshold: d ? d.threshold : M.P.threshold, usable_sites: d ? d.sites : 0,
       threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
       result: d ? verdict(d, role, names()) : "no usable recording", clearest_site: d ? d.site : null,
-      patient_score: d ? d.score : null, sites,
+      patient_score: d ? d.score : null, heart_rate_bpm: d ? d.bpm : null, sites,
     };
   }
   save(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), `${stamp()}.json`);
@@ -237,6 +271,7 @@ async function loadModel(m) { // once per mode, on first use
   try {
     m.P = await (await fetch(m.spec)).json();
     m.session = await ort.InferenceSession.create(m.onnx, { executionProviders: ["wasm"] });
+    if (m.segOnnx) m.seg = await ort.InferenceSession.create(m.segOnnx, { executionProviders: ["wasm"] });
   } catch (err) {
     m.error = err;
   }
@@ -256,7 +291,10 @@ async function setMode(name) {
   if (M !== MODES[name]) return;
   $("#model-status").textContent = M.error ? `Could not load the model: ${M.error.message}` : `Model ready (app ${VERSION}).`;
   if (M.error) return;
-  $("#thr-note").textContent = M === MODES.lung
+  $("#thr-note").textContent = M === MODES.ecg
+    ? `AF threshold ${M.P.thresholds.af.toFixed(3)} is interim: it was set on PhysioNet/CinC 2017 (AliveCor) recordings, ` +
+      "and the ECG add-on needs its own. Recording ECG over Bluetooth is not available yet: open a WAV file or use a sample."
+    : M === MODES.lung
     ? `Wheeze threshold ${M.P.thresholds.wheeze.toFixed(3)} is interim: it was set on HF_Lung_V1 data, and each ` +
       "stethoscope needs its own. Crackles are not shown: the model does not detect them reliably yet."
     : `Threshold ${M.P.threshold.toFixed(3)} is interim: it was set on CirCor data, and each stethoscope needs its own.`;
@@ -270,7 +308,7 @@ async function init() {
   const role = $("#role"); // result wording by user role, remembered on this phone; default Doctor
   role.value = localStorage.getItem("steth-role") ?? "doctor";
   role.onchange = () => { localStorage.setItem("steth-role", role.value); update(); };
-  const sel = $("#mode"); // Heart (default) or Lung, remembered on this phone
+  const sel = $("#mode"); // Heart (default), Lung or ECG, remembered on this phone
   sel.value = MODES[localStorage.getItem("steth-mode")] ? localStorage.getItem("steth-mode") : "heart";
   sel.onchange = () => setMode(sel.value);
   if (!navigator.bluetooth) {
