@@ -1,7 +1,7 @@
 {
   "name": "Smart Stethoscope demo",
   "short_name": "Stethoscope",
-  "description": "Research demo: flags a possible abnormality in heart sounds for a clinician to review.",
+  "description": "Research demo: flags possible heart murmurs. Not a diagnosis.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

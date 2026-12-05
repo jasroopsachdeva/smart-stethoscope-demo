@@ -1,8 +1,8 @@
 // Demo app: up to 4 chest sites -> quality gate -> murmur model -> max over the kept sites -> interim threshold.
-// Wording follows CLAUDE.md: it flags a possible abnormality for a clinician to review. Nothing is uploaded.
+// Wording follows CLAUDE.md: it flags possible heart murmurs. Nothing is uploaded.
 import { decide, encodeWav, scoreClip, verdict } from "./pipeline.js";
 
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const SITES = [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]];
 const NAMES = Object.fromEntries(SITES);
@@ -123,7 +123,7 @@ function saveResults() {
     app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), model: "murmur.onnx (mean of 3 networks)",
     threshold: d ? d.threshold : P.threshold, usable_sites: d ? d.sites : 0,
     threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
-    role: $("#role").value, result: d ? verdict(d, $("#role").value, NAMES) : "no usable recording", loudest_site: d ? d.site : null,
+    role: $("#role").value, result: d ? verdict(d, $("#role").value, NAMES) : "no usable recording", clearest_site: d ? d.site : null,
     patient_score: d ? d.score : null, sites: all.map(({ wav, ...rest }) => rest),
   };
   save(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), `${stamp()}.json`);

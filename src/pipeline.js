@@ -264,7 +264,7 @@ export function decide(clips, P) {
   for (const c of kept) sites[c.site] = Math.max(sites[c.site] ?? 0, c.clipScore);
   const n = Object.keys(sites).length, threshold = P.thresholds?.[n] ?? P.threshold;
   const score = Math.max(...Object.values(sites));
-  const site = Object.keys(sites).find((s) => sites[s] === score); // highest-scoring ("loudest") usable site
+  const site = Object.keys(sites).find((s) => sites[s] === score); // highest-scoring ("clearest") usable site
   return { score, threshold, flagged: score >= threshold, kept: kept.length, sites: n, site };
 }
 
@@ -272,5 +272,5 @@ export function decide(clips, P) {
  * names: site code -> name, e.g. {AV: "Aortic"}. */
 export function verdict(d, role, names) {
   if (role === "health_worker") return d.flagged ? "Possible murmur: refer to a doctor" : "No murmur detected. This doesn't rule out heart disease.";
-  return d.flagged ? `Possible murmur detected, loudest at the ${names[d.site].toLowerCase()} site (${d.site})` : "No murmur detected";
+  return d.flagged ? `Possible murmur detected, clearest at the ${names[d.site].toLowerCase()} site (${d.site})` : "No murmur detected";
 }

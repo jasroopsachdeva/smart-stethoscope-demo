@@ -1,6 +1,6 @@
 # Smart Stethoscope demo app
 
-A static PWA for Chrome on Android. Research demo, not a medical device: it **flags a possible abnormality for a clinician to review**.
+A static PWA for Chrome on Android. Research demo, not a medical device: it **flags possible heart murmurs. Not a diagnosis.**
 
 **Live:** https://jasroopsachdeva.github.io/smart-stethoscope-demo/
 
@@ -8,7 +8,7 @@ A static PWA for Chrome on Android. Research demo, not a medical device: it **fl
 - Up to 4 chest sites, one clip each. A clip can come from a WAV file, one of the 3 bundled CirCor samples, or the stethoscope over Bluetooth (20 s, `docs/BLE.md`).
 - Each clip goes through the quality gate. If the gate rejects it, the app asks for a re-record; otherwise the clip is scored.
 - The patient score is the max of the kept clips' scores, compared with the interim threshold for that number of usable sites (0.346 with 4, down to 0.113 with 1; under 3 sites the app suggests re-recording).
-- Result wording by user role (setting under Result, remembered on the phone; default Doctor). Doctor: "Possible murmur detected" with the highest-scoring (loudest) site, or "No murmur detected". Health worker: "Possible murmur: refer to a doctor", or "No murmur detected. This doesn't rule out heart disease."
+- Result wording by user role (setting under Result, remembered on the phone; default Doctor). Doctor: "Possible murmur detected" with the site where it is clearest (the highest score, not measured loudness), or "No murmur detected". Health worker: "Possible murmur: refer to a doctor", or "No murmur detected. This doesn't rule out heart disease."
 - The app shows ms per clip and saves the WAV and a results JSON to Downloads. Nothing is uploaded.
 
 ## Pipeline
