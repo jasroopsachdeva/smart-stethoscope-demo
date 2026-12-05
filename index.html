@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Smart Stethoscope demo</title>
-  <meta name="description" content="Research demo: flags possible heart murmurs. Not a diagnosis.">
+  <meta name="description" content="Research demo: flags possible heart murmurs and wheezes. Not a diagnosis.">
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#0f626e">
   <link rel="manifest" href="manifest.webmanifest">
@@ -19,6 +19,9 @@
   <header>
     <h1>Smart Stethoscope</h1>
     <p class="sub">Flags possible heart murmurs. Not a diagnosis.</p>
+    <label>Mode
+      <select id="mode"><option value="heart">Heart</option><option value="lung">Lung (Experimental)</option></select>
+    </label>
   </header>
 
   <main>
@@ -45,10 +48,11 @@
 
   <footer>
     <p>Everything runs on this phone; nothing is uploaded. Saved files go to your Downloads folder.</p>
-    <p>Threshold <span id="thr"></span> is interim: it was set on CirCor data, and each stethoscope needs its own.</p>
+    <p id="thr-note"></p>
     <p>Credit: the sample recordings come from the <a href="https://physionet.org/content/circor-heart-sound/1.0.3/">CirCor DigiScope
       Phonocardiogram Dataset v1.0.3</a> (Oliveira et al., IEEE JBHI 2022) on PhysioNet, used under the Open Data Commons
-      Attribution License v1.0.</p>
+      Attribution License v1.0. The Lung mode samples come from <a href="https://gitlab.com/techsupportHF/HF_Lung_V1">HF_Lung_V1</a>
+      (Hsu et al., PLoS ONE 2021) by Heroic-Faith Medical Science, used under CC BY 4.0.</p>
   </footer>
 
   <template id="site-template">

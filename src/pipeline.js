@@ -274,3 +274,59 @@ export function verdict(d, role, names) {
   if (role === "health_worker") return d.flagged ? "Possible murmur: refer to a doctor" : "No murmur detected. This doesn't rule out heart disease.";
   return d.flagged ? `Possible murmur detected, clearest at the ${names[d.site].toLowerCase()} site (${d.site})` : "No murmur detected";
 }
+
+// Lung mode (ai/steth/lung.py; constants in model/lung.json): the same audio front end at 4 kHz with a 100 Hz
+// high-pass, 15 s windows, and a model with 80 ms frame outputs for P.classes (inhale, exhale, wheeze, crackle).
+// The app shows wheeze and breathing rate only (Experimental); crackle scores are computed for the parity test only.
+
+/** Inhalations in one window's P(inhale) frames: runs of p >= rule.threshold lasting at least rule.min_frames. */
+export function breaths(p, rule) {
+  let n = 0, run = 0;
+  for (const v of [...p, 0]) {
+    if (v >= rule.threshold) run++;
+    else { if (run >= rule.min_frames) n++; run = 0; }
+  }
+  return n;
+}
+
+/** One clip in Lung mode: wheeze and crackle scores (max over windows and frames) and breaths per minute (mean over
+ * windows, each window's count over the seconds of audio in it). `session` is the lung.onnx session. */
+export async function scoreLung(ort, session, wavBuffer, P) {
+  const t0 = performance.now();
+  const { sr, x: raw } = decodeWav(wavBuffer);
+  const x = resample(raw, sr, P.sample_rate);
+  const L = logmel(prep(x, P), P);
+  const t1 = performance.now();
+  const out = await session.run({ logmel: new ort.Tensor("float32", L.data, [L.n, 1, P.n_mels, P.frames]) });
+  const t2 = performance.now(), T = P.out_frames, C = P.classes.length;
+  const row = (w, name) => out.prob.data.subarray((w * C + P.classes.indexOf(name)) * T, (w * C + P.classes.indexOf(name) + 1) * T);
+  let wheeze = 0, crackle = 0, rate = 0;
+  for (let w = 0; w < L.n; w++) {
+    wheeze = Math.max(wheeze, ...row(w, "wheeze"));
+    crackle = Math.max(crackle, ...row(w, "crackle"));
+    rate += (breaths(row(w, "inhale"), P.rate_rule) * 60) / (Math.min(P.window, x.length - w * P.hop) / P.sample_rate) / L.n;
+  }
+  return {
+    sr, seconds: raw.length / sr, windows: L.n, probs: Array.from(out.prob.data), wheeze, crackle, rate,
+    ms: { features: t1 - t0, model: t2 - t1 }, logmel: L, x,
+  };
+}
+
+/** Lung-mode result from the kept clips ({site, wheeze, rate}): possible wheeze if the highest clip score reaches
+ * P.thresholds.wheeze (set per 15 s clip); breathing rate = median over the clips. */
+export function decideLung(clips, P) {
+  const kept = clips.filter((c) => c && !c.rerecord);
+  if (!kept.length) return null;
+  const r = kept.map((c) => c.rate).sort((a, b) => a - b), m = r.length >> 1;
+  const top = kept.reduce((a, c) => (c.wheeze > a.wheeze ? c : a)); // highest-scoring ("clearest") clip
+  const t = P.thresholds.wheeze;
+  return { kept: kept.length, rate: r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2,
+    wheeze: { score: top.wheeze, threshold: t, flagged: top.wheeze >= t, site: top.site } };
+}
+
+/** Lung-mode result text by user role (CLAUDE.md wording rule). names: site code -> name, e.g. {RU: "Right upper"}. */
+export function lungVerdict(d, role, names) {
+  const w = d.wheeze;
+  if (role === "health_worker") return w.flagged ? "Possible wheeze: refer to a doctor" : "No wheeze detected. This doesn't rule out lung disease.";
+  return w.flagged ? `Possible wheeze detected, clearest at the ${names[w.site].toLowerCase()} site (${w.site})` : "No wheeze detected";
+}

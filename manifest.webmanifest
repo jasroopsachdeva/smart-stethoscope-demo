@@ -1,7 +1,7 @@
 {
   "name": "Smart Stethoscope demo",
   "short_name": "Stethoscope",
-  "description": "Research demo: flags possible heart murmurs. Not a diagnosis.",
+  "description": "Research demo: flags possible heart murmurs and wheezes. Not a diagnosis.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,28 +1,41 @@
-// Demo app: up to 4 chest sites -> quality gate -> murmur model -> max over the kept sites -> interim threshold.
-// Wording follows CLAUDE.md: it flags possible heart murmurs. Nothing is uploaded.
-import { decide, encodeWav, scoreClip, verdict } from "./pipeline.js";
+// Demo app. Heart mode: up to 4 chest sites -> quality gate -> murmur model -> max over the kept sites -> interim
+// threshold. Lung mode (Experimental): up to 4 sites -> lung model -> possible wheeze (highest site) and breathing rate;
+// crackles are hidden until the model detects them reliably.
+// Wording follows CLAUDE.md: it flags possible findings for a clinician to review. Nothing is uploaded.
+import { decide, decideLung, encodeWav, lungVerdict, scoreClip, scoreLung, verdict } from "./pipeline.js";
 
-const VERSION = "0.5.1";
+const VERSION = "0.7.0";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
-const SITES = [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]];
-const NAMES = Object.fromEntries(SITES);
-const SAMPLES = [
-  ["samples/85036_AV.wav", "CirCor child 85036, aortic (murmur present)"],
-  ["samples/85134_TV.wav", "CirCor child 85134, tricuspid (murmur absent)"],
-  ["samples/84829_MV.wav", "CirCor child 84829, mitral (murmur absent, noisy)"],
-];
+const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth recording, model files (P, session once loaded)
+  heart: {
+    sub: "Flags possible heart murmurs. Not a diagnosis.", record: 20, spec: "model/preprocess.json", onnx: "model/murmur.onnx",
+    sites: [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]],
+    samples: [
+      ["samples/85036_AV.wav", "CirCor child 85036, aortic (murmur present)"],
+      ["samples/85134_TV.wav", "CirCor child 85134, tricuspid (murmur absent)"],
+      ["samples/84829_MV.wav", "CirCor child 84829, mitral (murmur absent, noisy)"],
+    ],
+  },
+  lung: {
+    sub: "Experimental. Flags possible wheezes. Not a diagnosis.", record: 15, spec: "model/lung.json", onnx: "model/lung.onnx",
+    sites: [["RU", "Right upper"], ["LU", "Left upper"], ["RL", "Right lower"], ["LL", "Left lower"]],
+    samples: [
+      ["samples/lung_wheeze.wav", "HF_Lung_V1 test clip (wheeze labelled)"],
+      ["samples/lung_clear.wav", "HF_Lung_V1 test clip (no wheeze labelled)"],
+    ],
+  },
+};
 const BLE = { // docs/BLE.md
   service: "0f736d74-85e7-4130-9aa2-8e7d0a04bc01", audio: "de27f44f-94f9-4241-a80c-d7d742c5782c",
   control: "7ce74912-57fc-40db-9a15-fe3bcc923801", info: "a7c09eb9-97eb-40e4-bdfd-43a38f67d19e",
 };
-const RECORD_S = 20;
 const MAX_LOST = 0.01; // re-record if Bluetooth lost more than this share of the audio
 const DEVICE_OFFSET = null; // our stethoscope's quality-gate calibration: TBD (docs/PREPROCESSING.md, section 2)
 
 const $ = (s, el = document) => el.querySelector(s);
-const siteName = (id) => SITES.find(([s]) => s === id)[1];
 const clips = {};
-let P, G, session, device = null, recording = false;
+let G, mode, M, device = null, recording = false; // M = MODES[mode]
+const names = () => Object.fromEntries(M.sites);
 
 function save(blob, name) {
   const a = document.createElement("a");
@@ -35,12 +48,14 @@ const stamp = () => `steth-${new Date().toISOString().slice(0, 19).replace(/[-:]
 
 function buildSites() {
   const tpl = $("#site-template").content.firstElementChild;
-  for (const [id, name] of SITES) {
+  $("#sites").replaceChildren();
+  for (const [id, name] of M.sites) {
     const el = tpl.cloneNode(true);
     el.id = `site-${id}`;
     $("h2", el).textContent = `${name} (${id})`;
+    $(".record", el).textContent = `Record ${M.record} s`;
     const sel = $(".sample", el);
-    for (const [file, label] of SAMPLES) sel.add(new Option(label, file));
+    for (const [file, label] of M.samples) sel.add(new Option(label, file));
     sel.onchange = async () => {
       const file = sel.value;
       sel.value = "";
@@ -56,28 +71,39 @@ function buildSites() {
     $(".clear", el).onclick = () => { delete clips[id]; render(id); update(); };
     $("#sites").append(el);
   }
+  setDevice($("#device-status").textContent);
 }
 
 async function load(id, wav, name, source, dropped = 0) {
-  const st = $(`#site-${id} .state`);
-  if (!session) { st.textContent = "The model is still loading; try again in a moment."; return; }
+  const st = $(`#site-${id} .state`), m = M;
+  if (!m.session) { st.textContent = "The model is still loading; try again in a moment."; return; }
   st.className = "state";
   st.textContent = "Scoring...";
+  let c;
   try {
-    const offset = source === "device" ? DEVICE_OFFSET : G.offset, calibrated = offset !== null;
-    const r = await scoreClip(ort, session, wav, P, G, offset ?? G.offset);
-    clips[id] = {
-      site: id, name, source, wav, seconds: r.seconds, sample_rate: r.sr, windows: r.windows,
-      gate: { score: r.gateScore, threshold: G.threshold, calibrated, rerecord: calibrated && r.rerecord },
-      bluetooth_lost: dropped, rerecord: (calibrated && r.rerecord) || dropped > MAX_LOST,
-      clipScore: r.clipScore, windowProbs: r.probs, ms: { features: r.ms.features, model: r.ms.model },
-    };
+    const lost = dropped > MAX_LOST;
+    if (m === MODES.lung) {
+      const r = await scoreLung(ort, m.session, wav, m.P);
+      c = { seconds: r.seconds, sample_rate: r.sr, windows: r.windows, ms: r.ms, rerecord: lost, wheeze: r.wheeze,
+            rate: r.rate }; // rate: breaths per minute
+    } else {
+      const offset = source === "device" ? DEVICE_OFFSET : G.offset, calibrated = offset !== null;
+      const r = await scoreClip(ort, m.session, wav, m.P, G, offset ?? G.offset);
+      c = {
+        seconds: r.seconds, sample_rate: r.sr, windows: r.windows, ms: r.ms,
+        gate: { score: r.gateScore, threshold: G.threshold, calibrated, rerecord: calibrated && r.rerecord },
+        rerecord: (calibrated && r.rerecord) || lost, clipScore: r.clipScore, windowProbs: r.probs,
+      };
+    }
   } catch (err) {
+    if (m !== M) return; // the mode changed while scoring
     delete clips[id];
     render(id);
     st.textContent = `Could not use this recording: ${err.message}`;
     return update();
   }
+  if (m !== M) return;
+  clips[id] = { site: id, name, source, wav, bluetooth_lost: dropped, ...c };
   render(id);
   update();
 }
@@ -93,16 +119,21 @@ function render(id) {
     st.textContent = c.bluetooth_lost > MAX_LOST
       ? `Re-record: Bluetooth lost ${(100 * c.bluetooth_lost).toFixed(1)}% of the audio.`
       : `Re-record: the recording is too noisy (quality score ${c.gate.score.toFixed(2)}).`;
+  } else if (M === MODES.lung) {
+    st.textContent = `Wheeze score ${c.wheeze.toFixed(3)}, about ${Math.round(c.rate)} breaths/min; ` +
+      `${c.seconds.toFixed(1)} s, ${c.name}. No quality check in Lung mode yet.`;
   } else {
     st.textContent = `Clip score ${c.clipScore.toFixed(3)}, ${c.seconds.toFixed(1)} s, ${c.name}` +
       (c.gate.calibrated ? "" : ". Quality check not calibrated for this stethoscope yet.");
   }
   tm.textContent = `Processed in ${Math.round(c.ms.features + c.ms.model)} ms on this device ` +
-    `(features ${Math.round(c.ms.features)} ms, model ${Math.round(c.ms.model)} ms, ${c.windows} windows of 5 s).`;
+    `(features ${Math.round(c.ms.features)} ms, model ${Math.round(c.ms.model)} ms, ${c.windows} window${c.windows > 1 ? "s" : ""} of ` +
+    `${M.P.window / M.P.sample_rate} s).`;
 }
 
 function update() {
-  const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P), v = $("#verdict");
+  const all = M.sites.map(([id]) => clips[id]).filter(Boolean), v = $("#verdict"), lung = M === MODES.lung;
+  const d = lung ? decideLung(all, M.P) : decide(all, M.P);
   $("#save-json").disabled = !all.length;
   v.className = "verdict";
   $("#detail").textContent = "";
@@ -110,28 +141,49 @@ function update() {
     v.textContent = all.length ? "No usable recording yet: re-record the marked sites." : "Add a recording for at least one site.";
     return;
   }
+  if (lung) {
+    v.classList.add(d.wheeze.flagged ? "flag" : "clear");
+    v.textContent = lungVerdict(d, $("#role").value, names());
+    $("#detail").textContent = `Breathing rate about ${Math.round(d.rate)} per minute (median). Highest wheeze score ` +
+      `${d.wheeze.score.toFixed(3)} vs threshold ${d.wheeze.threshold.toFixed(3)} (per 15 s clip); ` +
+      `${d.kept} of ${all.length} recordings used.`;
+    return;
+  }
   v.classList.add(d.flagged ? "flag" : "clear");
-  v.textContent = verdict(d, $("#role").value, NAMES);
+  v.textContent = verdict(d, $("#role").value, names());
   $("#detail").textContent = `Patient score ${d.score.toFixed(3)} (max over sites) vs threshold ` +
     `${d.threshold.toFixed(3)} for ${d.sites} usable site${d.sites > 1 ? "s" : ""}; ${d.kept} of ${all.length} recordings used.` +
     (d.sites < 3 ? " With fewer than 3 usable sites the result is less specific: re-record the rejected sites if you can." : "");
 }
 
 function saveResults() {
-  const all = SITES.map(([id]) => clips[id]).filter(Boolean), d = decide(all, P);
-  const out = {
-    app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), model: "murmur.onnx (mean of 3 networks)",
-    threshold: d ? d.threshold : P.threshold, usable_sites: d ? d.sites : 0,
-    threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
-    role: $("#role").value, result: d ? verdict(d, $("#role").value, NAMES) : "no usable recording", clearest_site: d ? d.site : null,
-    patient_score: d ? d.score : null, sites: all.map(({ wav, ...rest }) => rest),
-  };
+  const all = M.sites.map(([id]) => clips[id]).filter(Boolean), role = $("#role").value, sites = all.map(({ wav, ...rest }) => rest);
+  const head = { app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), mode, role };
+  let out;
+  if (M === MODES.lung) {
+    const d = decideLung(all, M.P);
+    out = {
+      ...head, model: "lung.onnx (one network; Experimental: wheeze and breathing rate only)",
+      threshold: M.P.thresholds.wheeze, threshold_note: "interim: set per 15 s clip on HF_Lung_V1 data; each stethoscope needs its own",
+      result: d ? lungVerdict(d, role, names()) : "no usable recording", wheeze: d ? d.wheeze : null,
+      breaths_per_min: d ? d.rate : null, sites,
+    };
+  } else {
+    const d = decide(all, M.P);
+    out = {
+      ...head, model: "murmur.onnx (mean of 3 networks)", threshold: d ? d.threshold : M.P.threshold, usable_sites: d ? d.sites : 0,
+      threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
+      result: d ? verdict(d, role, names()) : "no usable recording", clearest_site: d ? d.site : null,
+      patient_score: d ? d.score : null, sites,
+    };
+  }
   save(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), `${stamp()}.json`);
 }
 
 function setDevice(text) {
   $("#device-status").textContent = text;
-  document.querySelectorAll(".record").forEach((b) => (b.disabled = !device || !session || recording));
+  document.querySelectorAll(".record").forEach((b) => (b.disabled = !device || !M.session || recording));
+  $("#mode").disabled = recording;
 }
 
 async function connect() {
@@ -151,7 +203,7 @@ async function connect() {
 }
 
 async function record(id) {
-  const { audio, control, sr } = device, need = sr * RECORD_S, samples = new Int16Array(need);
+  const { audio, control, sr } = device, seconds = M.record, need = sr * seconds, samples = new Int16Array(need);
   const st = $(`#site-${id} .state`);
   let n = 0, next = null, lost = 0, done;
   const finished = new Promise((resolve) => (done = resolve));
@@ -160,7 +212,7 @@ async function record(id) {
     if (next !== null && seq !== next) { const gap = ((seq - next + 65536) % 65536) * count; lost += gap; n += gap; }
     next = (seq + 1) % 65536;
     for (let i = 0; i < count && n < need; i++) samples[n++] = v.getInt16(2 + 2 * i, true);
-    st.textContent = `Recording ${Math.min(RECORD_S, Math.floor(n / sr))} / ${RECORD_S} s. Keep the chest piece still.`;
+    st.textContent = `Recording ${Math.min(seconds, Math.floor(n / sr))} / ${seconds} s. Keep the chest piece still.`;
     if (n >= need) done();
   };
   recording = true;
@@ -168,7 +220,7 @@ async function record(id) {
   audio.addEventListener("characteristicvaluechanged", onData);
   try {
     await control.writeValueWithResponse(Uint8Array.of(1));
-    await Promise.race([finished, new Promise((_, fail) => setTimeout(() => fail(new Error("no audio from the stethoscope")), (RECORD_S + 5) * 1000))]);
+    await Promise.race([finished, new Promise((_, fail) => setTimeout(() => fail(new Error("no audio from the stethoscope")), (seconds + 5) * 1000))]);
   } catch (err) {
     st.textContent = `Recording failed: ${err.message}`;
     return;
@@ -178,31 +230,61 @@ async function record(id) {
     recording = false;
     setDevice($("#device-status").textContent);
   }
-  await load(id, encodeWav(samples, sr), `${siteName(id)} recording`, "device", Math.min(1, lost / need));
+  await load(id, encodeWav(samples, sr), `${names()[id]} recording`, "device", Math.min(1, lost / need));
+}
+
+async function loadModel(m) { // once per mode, on first use
+  try {
+    m.P = await (await fetch(m.spec)).json();
+    m.session = await ort.InferenceSession.create(m.onnx, { executionProviders: ["wasm"] });
+  } catch (err) {
+    m.error = err;
+  }
+}
+
+async function setMode(name) {
+  mode = name;
+  M = MODES[name];
+  localStorage.setItem("steth-mode", name);
+  for (const id of Object.keys(clips)) delete clips[id];
+  $(".sub").textContent = M.sub;
+  $("#model-status").textContent = "Loading the model...";
+  buildSites();
+  update();
+  M.ready ??= loadModel(M);
+  await M.ready;
+  if (M !== MODES[name]) return;
+  $("#model-status").textContent = M.error ? `Could not load the model: ${M.error.message}` : `Model ready (app ${VERSION}).`;
+  if (M.error) return;
+  $("#thr-note").textContent = M === MODES.lung
+    ? `Wheeze threshold ${M.P.thresholds.wheeze.toFixed(3)} is interim: it was set on HF_Lung_V1 data, and each ` +
+      "stethoscope needs its own. Crackles are not shown: the model does not detect them reliably yet."
+    : `Threshold ${M.P.threshold.toFixed(3)} is interim: it was set on CirCor data, and each stethoscope needs its own.`;
+  setDevice($("#device-status").textContent);
 }
 
 async function init() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-  buildSites();
   $("#save-json").onclick = saveResults;
   $("#connect").onclick = connect;
   const role = $("#role"); // result wording by user role, remembered on this phone; default Doctor
   role.value = localStorage.getItem("steth-role") ?? "doctor";
   role.onchange = () => { localStorage.setItem("steth-role", role.value); update(); };
+  const sel = $("#mode"); // Heart (default) or Lung, remembered on this phone
+  sel.value = MODES[localStorage.getItem("steth-mode")] ? localStorage.getItem("steth-mode") : "heart";
+  sel.onchange = () => setMode(sel.value);
   if (!navigator.bluetooth) {
     $("#connect").disabled = true;
     $("#device-status").textContent = "Bluetooth needs Chrome on Android. Files and samples work here.";
   }
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.wasmPaths = ORT_DIST;
   try {
-    [P, G] = await Promise.all(["model/preprocess.json", "model/gate.json"].map((u) => fetch(u).then((r) => r.json())));
-    $("#thr").textContent = P.threshold.toFixed(3);
-    ort.env.wasm.numThreads = 1;
-    ort.env.wasm.wasmPaths = ORT_DIST;
-    session = await ort.InferenceSession.create("model/murmur.onnx", { executionProviders: ["wasm"] });
-    $("#model-status").textContent = `Model ready (app ${VERSION}).`;
+    G = await (await fetch("model/gate.json")).json();
   } catch (err) {
-    $("#model-status").textContent = `Could not load the model: ${err.message}`;
+    $("#model-status").textContent = `Could not load the quality gate: ${err.message}`;
   }
+  await setMode(sel.value);
 }
 
 init();
