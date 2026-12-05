@@ -7,7 +7,7 @@ A static PWA for Chrome on Android. Research demo, not a medical device: it **fl
 ## Flow
 - Up to 4 chest sites, one clip each. A clip can come from a WAV file, one of the 3 bundled CirCor samples, or the stethoscope over Bluetooth (20 s, `docs/BLE.md`).
 - Each clip goes through the quality gate. If the gate rejects it, the app asks for a re-record; otherwise the clip is scored.
-- The patient score is the max of the kept clips' scores, compared with the interim threshold for that number of usable sites (0.447 with 4, down to 0.135 with 1; under 3 sites the app suggests re-recording).
+- The patient score is the max of the kept clips' scores, compared with the interim threshold for that number of usable sites (0.346 with 4, down to 0.113 with 1; under 3 sites the app suggests re-recording).
 - The app shows ms per clip and saves the WAV and a results JSON to Downloads. Nothing is uploaded.
 
 ## Pipeline
@@ -20,7 +20,7 @@ A static PWA for Chrome on Android. Research demo, not a medical device: it **fl
 
 ## Run, test, deploy
 - **Local:** serve this folder over HTTP, e.g. `python -m http.server 8765` here, then open http://localhost:8765.
-- **Test:** `npm install`, then `npm test`. This runs the 20 golden clips from `ai/runs/export/golden` (build them with `python -m steth.export circor_wide@0,1,2 circor_final_wide` in `ai/`), and the probabilities must match Python within 1e-4.
+- **Test:** `npm install`, then `npm test`. This runs the 20 golden clips from `ai/runs/export/golden` (build them with `python -m steth.export circor_ema@0,1,2 circor_final_ema` in `ai/`), and the probabilities must match Python within 1e-4.
 - **Deploy:** copy `index.html style.css manifest.webmanifest sw.js README.md src model samples icons` plus an empty `.nojekyll` into the repo `jasroopsachdeva/smart-stethoscope-demo` and push to `main`; GitHub Pages serves it. When files change, bump `CACHE` in `sw.js` so offline copies refresh.
 
 ## Credits

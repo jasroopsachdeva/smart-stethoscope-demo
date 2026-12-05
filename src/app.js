@@ -2,7 +2,7 @@
 // Wording follows CLAUDE.md: it flags a possible abnormality for a clinician to review. Nothing is uploaded.
 import { decide, encodeWav, scoreClip } from "./pipeline.js";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const SITES = [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]];
 const SAMPLES = [
