@@ -32,6 +32,9 @@
 
     <section class="card result" id="result" aria-live="polite">
       <h2>Result</h2>
+      <label class="role">Show results for
+        <select id="role"><option value="doctor">Doctor</option><option value="health_worker">Health worker</option></select>
+      </label>
       <p class="verdict" id="verdict">Add a recording for at least one site.</p>
       <p class="detail" id="detail"></p>
       <button id="save-json" disabled>Save results (JSON)</button>

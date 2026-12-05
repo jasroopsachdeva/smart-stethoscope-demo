@@ -1,10 +1,11 @@
 // Demo app: up to 4 chest sites -> quality gate -> murmur model -> max over the kept sites -> interim threshold.
 // Wording follows CLAUDE.md: it flags a possible abnormality for a clinician to review. Nothing is uploaded.
-import { decide, encodeWav, scoreClip } from "./pipeline.js";
+import { decide, encodeWav, scoreClip, verdict } from "./pipeline.js";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const SITES = [["AV", "Aortic"], ["PV", "Pulmonic"], ["TV", "Tricuspid"], ["MV", "Mitral"]];
+const NAMES = Object.fromEntries(SITES);
 const SAMPLES = [
   ["samples/85036_AV.wav", "CirCor child 85036, aortic (murmur present)"],
   ["samples/85134_TV.wav", "CirCor child 85134, tricuspid (murmur absent)"],
@@ -110,7 +111,7 @@ function update() {
     return;
   }
   v.classList.add(d.flagged ? "flag" : "clear");
-  v.textContent = d.flagged ? "Possible abnormality: have a clinician review" : "No abnormality flagged";
+  v.textContent = verdict(d, $("#role").value, NAMES);
   $("#detail").textContent = `Patient score ${d.score.toFixed(3)} (max over sites) vs threshold ` +
     `${d.threshold.toFixed(3)} for ${d.sites} usable site${d.sites > 1 ? "s" : ""}; ${d.kept} of ${all.length} recordings used.` +
     (d.sites < 3 ? " With fewer than 3 usable sites the result is less specific: re-record the rejected sites if you can." : "");
@@ -122,7 +123,7 @@ function saveResults() {
     app: `Smart Stethoscope demo ${VERSION}`, saved: new Date().toISOString(), model: "murmur.onnx (mean of 3 networks)",
     threshold: d ? d.threshold : P.threshold, usable_sites: d ? d.sites : 0,
     threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
-    result: d ? (d.flagged ? "Possible abnormality: have a clinician review" : "No abnormality flagged") : "no usable recording",
+    role: $("#role").value, result: d ? verdict(d, $("#role").value, NAMES) : "no usable recording", loudest_site: d ? d.site : null,
     patient_score: d ? d.score : null, sites: all.map(({ wav, ...rest }) => rest),
   };
   save(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), `${stamp()}.json`);
@@ -185,6 +186,9 @@ async function init() {
   buildSites();
   $("#save-json").onclick = saveResults;
   $("#connect").onclick = connect;
+  const role = $("#role"); // result wording by user role, remembered on this phone; default Doctor
+  role.value = localStorage.getItem("steth-role") ?? "doctor";
+  role.onchange = () => { localStorage.setItem("steth-role", role.value); update(); };
   if (!navigator.bluetooth) {
     $("#connect").disabled = true;
     $("#device-status").textContent = "Bluetooth needs Chrome on Android. Files and samples work here.";
