@@ -6,7 +6,7 @@
 // clinician to review. Nothing is uploaded.
 import { decide, decideEcg, decideLung, ecgVerdict, encodeWav, lungVerdict, scoreClip, scoreEcg, scoreLung, verdict } from "./pipeline.js";
 
-const VERSION = "0.9.0";
+const VERSION = "0.10.0";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth recording (0: none), model files (P, session once loaded)
   heart: {
@@ -89,7 +89,7 @@ function buildSites() {
   setDevice($("#device-status").textContent);
 }
 
-async function load(id, wav, name, source, dropped = 0, loose = 0) { // dropped, loose: shares of the samples
+async function load(id, wav, name, source, dropped = 0, loose = 0, packets = 0) { // dropped, loose: shares of the samples; packets: dropped Bluetooth packets
   const st = $(`#site-${id} .state`), m = M;
   if (!m.session) { st.textContent = "The model is still loading; try again in a moment."; return; }
   st.className = "state";
@@ -122,7 +122,7 @@ async function load(id, wav, name, source, dropped = 0, loose = 0) { // dropped,
     return update();
   }
   if (m !== M) return;
-  clips[id] = { site: id, name, source, wav, bluetooth_lost: dropped, ...c };
+  clips[id] = { site: id, name, source, wav, bluetooth_lost: dropped, packets_dropped: packets, ...c };
   render(id);
   update();
 }
@@ -153,7 +153,8 @@ function render(id) {
   }
   tm.textContent = `Processed in ${Math.round(c.ms.features + c.ms.model)} ms on this device ` +
     `(features ${Math.round(c.ms.features)} ms, model ${Math.round(c.ms.model)} ms, ${c.windows} window${c.windows > 1 ? "s" : ""} of ` +
-    `${M.P.window / M.P.sample_rate} s).`;
+    `${M.P.window / M.P.sample_rate} s).` +
+    (c.source === "device" ? ` Bluetooth: ${c.packets_dropped} packets dropped (${(100 * c.bluetooth_lost).toFixed(1)}% of samples).` : "");
 }
 
 function update() {
@@ -237,9 +238,10 @@ async function connect() {
     await audio.startNotifications();
     const ecg = info.v >= 2 ? await svc.getCharacteristic(BLE.ecg) : null; // v1 firmware: audio only
     if (ecg) await ecg.startNotifications();
-    device = { dev, audio, ecg, control: await svc.getCharacteristic(BLE.control), sr: info.sr, ecgSr: info.ecg_sr };
+    device = { dev, audio, ecg, control: await svc.getCharacteristic(BLE.control), sr: info.sr, ecgSr: info.ecg_sr, test: !!info.test };
     dev.addEventListener("gattserverdisconnected", () => { device = null; setDevice(`Disconnected from ${dev.name ?? "the stethoscope"}.`); });
-    setDevice(`Connected: ${dev.name ?? "stethoscope"} (${info.sr} Hz${ecg ? `, ECG ${info.ecg_sr} Hz` : ""}, firmware ${info.fw}).`);
+    setDevice(`Connected: ${dev.name ?? "stethoscope"} (${info.sr} Hz${ecg ? `, ECG ${info.ecg_sr} Hz` : ""}, firmware ${info.fw}).` +
+      (device.test ? " TEST MODE: a test tone and a synthetic ECG, not a person. Results mean nothing." : ""));
   } catch (err) {
     if (err.name !== "NotFoundError") setDevice(`Bluetooth: ${err.message}`); // NotFoundError = chooser closed
   }
@@ -249,16 +251,17 @@ async function record(id) {
   const ecg = M === MODES.ecg, chr = ecg ? device.ecg : device.audio, sr = ecg ? device.ecgSr : device.sr;
   const { control } = device, seconds = M.record, need = sr * seconds, samples = new Int16Array(need);
   const st = $(`#site-${id} .state`), trace = $(`#site-${id} .trace`);
-  let n = 0, next = null, lost = 0, frame = 0, done;
+  let n = 0, next = null, lost = 0, drops = 0, frame = 0, done;
   const finished = new Promise((resolve) => (done = resolve));
   const onData = (ev) => {
     const v = ev.target.value, seq = v.getUint16(0, true), count = (v.byteLength - 2) >> 1;
-    if (next !== null && seq !== next) { const gap = ((seq - next + 65536) % 65536) * count; lost += gap; n += gap; }
+    if (next !== null && seq !== next) { const k = (seq - next + 65536) % 65536; drops += k; lost += k * count; n += k * count; }
     next = (seq + 1) % 65536;
     for (let i = 0; i < count && n < need; i++) samples[n++] = v.getInt16(2 + 2 * i, true);
     const loose = ecg && samples[Math.min(n, need) - 1] === PAD_LOOSE;
     st.textContent = `Recording ${Math.min(seconds, Math.floor(n / sr))} / ${seconds} s. ` +
-      (loose ? "Pad loose: press the pads on firmly." : ecg ? "Sit still, arms relaxed." : "Keep the chest piece still.");
+      (loose ? "Pad loose: press the pads on firmly." : ecg ? "Sit still, arms relaxed." : "Keep the chest piece still.") +
+      ` Dropped packets: ${drops}.`;
     frame ||= requestAnimationFrame(() => { frame = 0; draw(trace, samples, Math.min(n, need), 5 * sr, ecg ? PAD_LOOSE : null); });
     if (n >= need) done();
   };
@@ -280,7 +283,7 @@ async function record(id) {
   }
   let loose = 0;
   if (ecg) for (let i = 0; i < need; i++) if (samples[i] === PAD_LOOSE) { samples[i] = 0; loose++; } // zeros, like Bluetooth gaps
-  await load(id, encodeWav(samples, sr), `${ecg ? "ECG" : names()[id]} recording`, "device", Math.min(1, lost / need), loose / need);
+  await load(id, encodeWav(samples, sr), `${ecg ? "ECG" : names()[id]} recording`, "device", Math.min(1, lost / need), loose / need, drops);
 }
 
 function draw(cv, x, n, span, gap = null) { // live trace: the last `span` samples of x[0..n), scaled to fit; `gap` values are left out
