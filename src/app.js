@@ -6,7 +6,7 @@
 // clinician to review. Nothing is uploaded.
 import { decide, decideEcg, decideLung, ecgVerdict, encodeWav, lungVerdict, scoreClip, scoreEcg, scoreLung, verdict } from "./pipeline.js";
 
-const VERSION = "0.10.0";
+const VERSION = "0.10.1";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth recording (0: none), model files (P, session once loaded)
   heart: {

@@ -44,7 +44,7 @@
     "~"
   ],
   "thresholds": {
-    "af": 0.22230875492095947
+    "af": 0.18948591562608877
   },
   "threshold_note": "interim: val Se >= 0.90 on PhysioNet/CinC 2017 (AliveCor); the AD8232 add-on needs its own"
 }
