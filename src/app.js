@@ -6,7 +6,9 @@
 // clinician to review. Nothing is uploaded.
 import { decide, decideEcg, decideLung, ecgVerdict, encodeWav, lungVerdict, scoreClip, scoreEcg, scoreLung, verdict } from "./pipeline.js";
 
-const VERSION = "0.10.1";
+const VERSION = "0.10.2";
+// Heart results until the age field exists (docs/ROADMAP.md): the murmur model and thresholds come from CirCor children.
+const ADULT_NOTE = "Trained on children's recordings; it may miss valve disease in adults.";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"; // same version as package.json
 const MODES = { // per mode: subtitle, sites, samples, seconds per Bluetooth recording (0: none), model files (P, session once loaded)
   heart: {
@@ -163,6 +165,7 @@ function update() {
   $("#save-json").disabled = !all.length;
   v.className = "verdict";
   $("#detail").textContent = "";
+  $("#note").textContent = "";
   if (!d) {
     v.textContent = all.length ? "No usable recording yet: re-record the marked sites."
       : ecg ? "Add an ECG recording." : "Add a recording for at least one site.";
@@ -185,6 +188,7 @@ function update() {
   }
   v.classList.add(d.flagged ? "flag" : "clear");
   v.textContent = verdict(d, $("#role").value, names());
+  $("#note").textContent = ADULT_NOTE;
   $("#detail").textContent = (d.bpm ? `Heart rate about ${Math.round(d.bpm)} bpm (median). ` : "") +
     `Patient score ${d.score.toFixed(3)} (max over sites) vs threshold ` +
     `${d.threshold.toFixed(3)} for ${d.sites} usable site${d.sites > 1 ? "s" : ""}; ${d.kept} of ${all.length} recordings used.` +
@@ -215,7 +219,7 @@ function saveResults() {
     out = {
       ...head, model: "murmur.onnx (mean of 3 networks)", threshold: d ? d.threshold : M.P.threshold, usable_sites: d ? d.sites : 0,
       threshold_note: "interim: set on CirCor data, one per number of usable sites; each stethoscope needs its own",
-      result: d ? verdict(d, role, names()) : "no usable recording", clearest_site: d ? d.site : null,
+      result: d ? verdict(d, role, names()) : "no usable recording", note: d ? ADULT_NOTE : null, clearest_site: d ? d.site : null,
       patient_score: d ? d.score : null, heart_rate_bpm: d ? d.bpm : null, sites,
     };
   }
